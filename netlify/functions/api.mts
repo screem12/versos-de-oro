@@ -155,7 +155,25 @@ async function all(prefix: string) {
   return (await Promise.all(blobs.map(x => s.get(x.key, { type: "json" })))).filter(Boolean) as any[];
 }
 const pubPoeta = (p: any) => ({ slug: p.slug, alias: p.alias, bio: p.bio || "", ciudad: p.ciudad || "", at: p.at });
-const pubPoema = (x: any) => ({ id: x.id, titulo: x.titulo, texto: x.texto, tema: x.tema, autor: x.autor, alias: x.alias, at: x.at, pubAt: x.pubAt || x.at, oros: x.oros || 0, estado: x.estado, antes: x.antes || "", borradoAt: x.borradoAt || 0, borradoPor: x.borradoPor || "", nota: x.nota || "", casa: !!x.casa, cert: x.cert || "", parecido: x.parecido || null });
+const pubPoema = (x: any) => ({ id: x.id, titulo: x.titulo, texto: x.texto, tema: x.tema, autor: x.autor, alias: x.alias, at: x.at, pubAt: x.pubAt || x.at, oros: x.oros || 0, premios: x.premios || [], estado: x.estado, antes: x.antes || "", borradoAt: x.borradoAt || 0, borradoPor: x.borradoPor || "", nota: x.nota || "", casa: !!x.casa, cert: x.cert || "", parecido: x.parecido || null });
+/* ---------- concurso semanal: lunes a domingo, hora de la Ciudad de México ---------- */
+const semanaDe = (t: number) => { const d = new Date(t - 6 * 36e5); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d.toISOString().slice(0, 10); };
+const cierreDe = (sem: string) => Date.parse(sem + "T00:00:00Z") + 7 * 864e5 + 6 * 36e5;
+async function cuentaDe(sem: string) { return ((await db().get(`conc/${sem}/cuenta`, { type: "json" })) as any) || {}; }
+async function sumar(sem: string, id: string, d: number) {
+  const k = `conc/${sem}/cuenta`; await db().setJSON(k, {}, { onlyIfNew: true });
+  await mutate(k, v => ({ ...v, [id]: Math.max(0, (v[id] || 0) + d) }));
+}
+async function ganadorDe(sem: string) {
+  const g = await db().get(`conc/${sem}/ganador`, { type: "json" }) as any; if (g) return g.id ? g : null;
+  if (Date.now() < cierreDe(sem)) return null;
+  const ins = await all(`conc/${sem}/ins/`), c = await cuentaDe(sem);
+  const best = ins.map(i => ({ ...i, votos: c[i.id] || 0 })).filter(i => i.votos > 0).sort((a, b) => b.votos - a.votos || a.at - b.at)[0];
+  const row = best ? { id: best.id, autor: best.autor, votos: best.votos, semana: sem } : { id: null, semana: sem };
+  if ((await db().setJSON(`conc/${sem}/ganador`, row, { onlyIfNew: true })).modified && best) await mutate("poema/" + best.id, v => ({ ...v, premios: [...(v.premios || []), sem] }));
+  return best ? row : null;
+}
+
 // Poema del día: el que elijas tú, o uno de los más queridos que va cambiando cada día
 function poemaDelDia(L: any[], manual: string) {
   const m = manual && L.find(x => x.id === manual); if (m) return m;
@@ -236,6 +254,30 @@ async function route(req: Request, ctx: Context) {
     const L = (await all("poema/")).filter(x => x.autor === u.slug && x.estado === "publicado").sort((a, b) => b.at - a.at);
     return json({ poeta: pubPoeta(u), poemas: L.map(pubPoema) });
   }
+  // concurso de la semana
+  if (M === "GET" && p[0] === "concurso") {
+    const sem = semanaDe(Date.now()), dev = (new URL(req.url).searchParams.get("device") || "").replace(/[^a-z0-9-]/gi, "").slice(0, 40);
+    const [ins, c, g] = await Promise.all([all(`conc/${sem}/ins/`), cuentaDe(sem), ganadorDe(semanaDe(Date.now() - 7 * 864e5))]);
+    const bloq = new Set((await all("poeta/")).filter(u => u.bloqueado || u.pausado).map(u => u.slug));
+    const P = (await Promise.all(ins.map(i => db().get("poema/" + i.id, { type: "json" }) as Promise<any>))).filter(x => x && x.estado === "publicado" && !bloq.has(x.autor));
+    const voto = dev.length >= 8 ? await db().get(`conc/${sem}/voto/${dev}`, { type: "json" }) as any : null;
+    const gp = g ? await db().get("poema/" + g.id, { type: "json" }) as any : null;
+    return json({ semana: sem, cierra: cierreDe(sem), participantes: P.map(x => ({ poema: pubPoema(x), votos: c[x.id] || 0 })).sort((a, b) => b.votos - a.votos || a.poema.titulo.localeCompare(b.poema.titulo)), miVoto: voto?.id || null,
+      ganador: gp && gp.estado === "publicado" ? { poema: pubPoema(gp), votos: g.votos, semana: g.semana } : null });
+  }
+  if (M === "POST" && p[0] === "concurso" && p[1] === "votar") {
+    const b = await body(), dev = String(b.device || "").replace(/[^a-z0-9-]/gi, "").slice(0, 40), id = String(b.id || "").replace(/[^a-z0-9]/g, "");
+    if (dev.length < 8) return fail("Falta el teléfono");
+    const sem = semanaDe(Date.now()), ins = await all(`conc/${sem}/ins/`);
+    if (!ins.some(i => i.id === id)) return fail("Ese poema no está en el concurso de esta semana", 404);
+    const k = `conc/${sem}/voto/${dev}`, prev = await db().get(k, { type: "json" }) as any;
+    if (prev?.id === id) { await db().delete(k); await sumar(sem, id, -1); return json({ miVoto: null, cuenta: await cuentaDe(sem) }); }
+    await db().setJSON(k, { id, at: Date.now() });
+    if (prev?.id) await sumar(sem, prev.id, -1);
+    await sumar(sem, id, 1);
+    return json({ miVoto: id, cuenta: await cuentaDe(sem) });
+  }
+
   // dar o quitar un oro (uno por teléfono)
   if (M === "POST" && p[0] === "oro" && p[1]) {
     const b = await body(), dev = String(b.device || "").replace(/[^a-z0-9-]/gi, "").slice(0, 40), id = String(p[1]).replace(/[^a-z0-9]/g, "");
@@ -256,6 +298,20 @@ async function route(req: Request, ctx: Context) {
     if (M === "GET" && !p[1]) {
       const L = (await all("poema/")).filter(x => x.autor === u.slug && x.estado !== "papelera").sort((a, b) => b.at - a.at);
       return json({ poeta: pubPoeta(u), poemas: L.map(pubPoema), revisar: (await settings()).revisar, dueno: u.slug === DUENO, temporal: !!u.temporal });
+    }
+    // inscribir (o quitar) mi poema en el concurso de la semana: uno por poeta
+    if (p[1] === "concurso") {
+      const sem = semanaDe(Date.now()), k = `conc/${sem}/ins/${u.slug}`, ya = await db().get(k, { type: "json" }) as any, c = await cuentaDe(sem);
+      if (M === "GET") return json({ inscrito: ya?.id || null, semana: sem });
+      if (u.pausado) return fail("Por ahora no puedes inscribir poemas.", 403);
+      if (M === "DELETE") { if (ya && c[ya.id]) return fail("Tu poema ya tiene votos: se queda en el concurso hasta el domingo.", 409); await db().delete(k); return json({ inscrito: null }); }
+      if (M === "POST") {
+        const id = String((await body()).id || "").replace(/[^a-z0-9]/g, ""), x = await db().get("poema/" + id, { type: "json" }) as any;
+        if (!x || x.autor !== u.slug || x.estado !== "publicado") return fail("Elige uno de tus poemas publicados");
+        if (ya && ya.id !== id && c[ya.id]) return fail("Ya inscribiste otro poema y ya tiene votos. Espera al próximo concurso.", 409);
+        await db().setJSON(k, { id, autor: u.slug, at: Date.now() });
+        return json({ inscrito: id });
+      }
     }
     // cambiar mi contraseña (pide la actual)
     if (M === "PUT" && p[1] === "clave") {

@@ -156,3 +156,15 @@ a.rep{font-size:12.5px;color:var(--dim)}
 .certbox h3{font:700 28px/1.1 var(--serif);margin:6px 0 10px}.certbox p{color:#d8cfb6}
 .certbox .code{font:700 20px ui-monospace,monospace;letter-spacing:2px;color:var(--gold2)}
 .poem-mini{font:500 17px/1.55 var(--serif);white-space:pre-wrap;color:#e3d9bf;background:#0b0a08;border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;max-height:260px;overflow:auto}
+/* Concurso de la semana */
+.conc{display:flex;flex-direction:column;gap:4px;text-align:center;text-decoration:none;color:var(--ink);margin-top:14px;padding:16px 18px;border-radius:18px;border:1px solid var(--gold3);background:linear-gradient(180deg,#1d180e,#120f09)}
+.conc .lbl,.conc-h .lbl{font:700 11px var(--sans);letter-spacing:2.4px;text-transform:uppercase;color:var(--gold)}
+.conc b{font-family:var(--serif);font-size:21px;font-weight:600;line-height:1.2}
+.conc small{color:var(--muted);font-size:13px}
+.conc .gan{margin-top:6px;padding-top:8px;border-top:1px solid var(--line);font-size:13.5px;color:var(--muted)}.conc .gan b{font-size:15px;color:var(--gold2)}
+.conc.gold{border-color:var(--gold)}
+.conc-h{text-align:center;margin-top:8px}.conc-h h1{font-family:var(--serif);font-size:32px;margin:6px 0 8px;font-weight:600}.conc-h p{color:var(--muted);margin:0 auto;max-width:560px;font-size:14.5px;line-height:1.55}
+.cpart{cursor:default}.cpart.mio{border-color:var(--gold)}
+.cpart .ft{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px}
+.trofeo{display:inline-block;font-size:13px;color:var(--gold2);border:1px solid var(--gold3);border-radius:999px;padding:5px 12px;text-decoration:none}
+.trofeo.en{color:var(--gold)}

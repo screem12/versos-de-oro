@@ -31,8 +31,9 @@ async function api(path, method = "GET", body, auth) {
 }
 async function load() {
   try { const d = await api("poemas", "GET", null, true); st.poemas = d.poemas; st.dia = d.dia; } catch { toast("Sin conexión. Te muestro lo que ya habías visto."); }
-  st.ready = true; route();
+  st.ready = true; route(); loadConc();
 }
+async function loadConc() { try { st.conc = await api("concurso?device=" + encodeURIComponent(device)); const h = (location.hash || "#/").split("?")[0]; if (h === "#/" || h === "#" || h === "#/concurso") route(); } catch { } }
 
 /* ================= piezas ================= */
 const topbar = () => `<div class="top"><a class="brand" href="#/"><img src="/icons/versos-192.png" alt=""><span><b>Versos de Oro</b><small>La casa de los poetas</small></span></a>${st.sesion ? `<span class="acts" style="flex-wrap:nowrap">${st.sesion.dueno ? `<a class="btn sm gold-b" href="/admin.html" aria-label="Modo administrador">⚙</a>` : ""}<a class="btn sm ghost" href="#/cuaderno">${esc(st.sesion.poeta.alias)}</a></span>` : `<a class="btn sm ghost" href="#/cuaderno">Entrar</a>`}</div>`;
@@ -43,6 +44,44 @@ function tabbar(cur) {
   $("#tabbar").innerHTML = cur === null ? "" : t("#/", "home", "Inicio") + t("#/explorar", "search", "Explorar") + `<a class="pen" href="#/escribir" ${cur === "#/escribir" ? 'aria-current="page"' : ""}><span class="c">${ico("pen")}</span><span>Escribir</span></a>` + t("#/oros", "oro", "Mis oros") + t("#/cuaderno", "book", "Cuaderno");
 }
 
+/* ================= concurso de la semana ================= */
+const semTxt = sem => { const d = new Date(sem + "T12:00:00Z"); return d.getUTCDate() + " de " + ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"][d.getUTCMonth()]; };
+const faltaTxt = t => { const h = Math.max(0, Math.round((t - Date.now()) / 36e5)); return h >= 48 ? `faltan ${Math.floor(h / 24)} días` : h >= 1 ? `faltan ${h} ${h === 1 ? "hora" : "horas"}` : "cierra en minutos"; };
+function concHome() {
+  const C = st.conc; if (!C) return "";
+  const n = C.participantes.length, g = C.ganador;
+  return `<a class="conc" href="#/concurso"><span class="lbl">🏆 Concurso de la semana</span>
+    <b>${n ? `${n} ${n === 1 ? "poema compite" : "poemas compiten"} · vota por tu favorito` : "Inscribe tu mejor poema y que los lectores decidan"}</b>
+    <small>Cierra el domingo a medianoche · ${faltaTxt(C.cierra)}</small>
+    ${g ? `<span class="gan">Ganador de la semana pasada: <b>«${esc(g.poema.titulo)}»</b> de ${esc(g.poema.alias)} · ${g.votos} ${g.votos === 1 ? "voto" : "votos"}</span>` : ""}</a>`;
+}
+function concurso() {
+  const C = st.conc, app = $("#app");
+  if (!C) { app.innerHTML = `<div class="wrap">${topbar()}<p class="empty">Cargando el concurso…</p></div>`; return; }
+  const mios = st.sesion ? st.poemas.filter(p => p.autor === st.sesion.poeta.slug) : [];
+  const ins = st.sesion ? C.participantes.find(x => x.poema.autor === st.sesion.poeta.slug) : null;
+  app.innerHTML = `<div class="wrap">${topbar()}
+    <button class="bk" id="bk">${ico("back")}Regresar</button>
+    <div class="conc-h"><span class="lbl">🏆 Concurso de la semana</span><h1>Semana del ${semTxt(C.semana)}</h1>
+      <p>Cada poeta inscribe un poema y los lectores votan por su favorito. Tienes <b>un voto</b> por semana y lo puedes cambiar. Gana el que tenga más votos al cerrar el domingo a medianoche (${faltaTxt(C.cierra)}).</p></div>
+    ${C.ganador ? `<a class="conc gold" href="#/poema/${C.ganador.poema.id}"><span class="lbl">Ganador de la semana pasada</span><b>«${esc(C.ganador.poema.titulo)}»</b><small>de ${esc(C.ganador.poema.alias)} · ${C.ganador.votos} ${C.ganador.votos === 1 ? "voto" : "votos"}</small></a>` : ""}
+    ${st.sesion ? `<div class="box">${ins ? `<b>Tu poema en el concurso:</b> «${esc(ins.poema.titulo)}» · ${ins.votos} ${ins.votos === 1 ? "voto" : "votos"}${ins.votos ? "" : ` <button class="btn sm" id="cQuitar">Quitar</button>`}` : mios.length ? `<b>Inscribe tu poema</b><div class="acts" style="margin-top:8px"><select id="cSel" class="sel">${mios.map(p => `<option value="${p.id}">${esc(p.titulo)}</option>`).join("")}</select><button class="btn sm gold-b" id="cIns">Inscribir</button></div>` : `<b>¿Quieres competir?</b><p class="note" style="margin:4px 0 0">Publica un poema y después inscríbelo aquí.</p>`}</div>`
+      : `<p class="note" style="text-align:center">¿Eres poeta? <a href="#/cuaderno">Entra con tu cuenta</a> para inscribir tu poema.</p>`}
+    <div class="orn"><span>Poemas en concurso</span></div>
+    ${C.participantes.length ? `<div class="list">${C.participantes.map((x, i) => { const p = x.poema, mio = C.miVoto === p.id; return `<div class="pc cpart ${mio ? "mio" : ""}"><a href="#/poema/${p.id}" style="color:inherit;text-decoration:none"><h3>${i < 3 && x.votos ? ["🥇", "🥈", "🥉"][i] + " " : ""}${esc(p.titulo)}</h3><div class="v">${esc(p.texto)}</div></a>
+      <div class="ft"><span>de <b>${esc(p.alias)}</b> · ${x.votos} ${x.votos === 1 ? "voto" : "votos"}</span><button class="btn sm ${mio ? "gold-b" : ""}" data-votar="${p.id}" aria-pressed="${mio}">${mio ? "✓ Tu voto" : "Votar"}</button></div></div>`; }).join("")}</div>`
+      : `<p class="empty">Todavía no hay poemas inscritos esta semana.<br>¡El primero en inscribirse se lleva la mirada de todos!</p>`}
+  </div>`;
+  $("#bk").onclick = () => history.length > 1 ? history.back() : (location.hash = "#/");
+  document.querySelectorAll("[data-votar]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api("concurso/votar", "POST", { id: b.dataset.votar, device }); C.miVoto = r.miVoto; C.participantes.forEach(x => x.votos = r.cuenta[x.poema.id] || 0); C.participantes.sort((a, c) => c.votos - a.votos); toast(r.miVoto ? "¡Voto registrado!" : "Quitaste tu voto"); concurso(); }
+    catch (e) { toast(e.message); b.disabled = false; }
+  });
+  const ci = $("#cIns"); if (ci) ci.onclick = async () => { ci.disabled = true; try { await api("yo/concurso", "POST", { id: $("#cSel").value }, true); toast("¡Tu poema ya está en el concurso!"); await loadConc(); } catch (e) { toast(e.message); ci.disabled = false; } };
+  const cq = $("#cQuitar"); if (cq) cq.onclick = async () => { try { await api("yo/concurso", "DELETE", null, true); toast("Quitaste tu poema del concurso"); await loadConc(); } catch (e) { toast(e.message); } };
+}
+
 /* ================= inicio ================= */
 function home() {
   const P = st.poemas, d = byId(st.dia), top = [...P].sort((a, b) => b.oros - a.oros).filter(p => p.oros > 0).slice(0, 10);
@@ -50,6 +89,7 @@ function home() {
   return `<div class="wrap">${topbar()}
     ${d ? `<a class="dia" href="#/poema/${d.id}"><span class="q">“</span><span class="lbl">✦ Poema del día</span><h1>${esc(d.titulo)}</h1><div class="v">${esc(d.texto)}</div><div class="by">de <b>${esc(d.alias)}</b> · <span class="oro">${ico("oro", 1)}${d.oros}</span></div></a>`
       : `<div class="dia"><span class="lbl">✦ Bienvenido</span><h1>Aquí empieza la casa de los poetas</h1><div class="v">Escribe tu primer poema y ocupa el primer lugar en Versos de Oro.</div><div style="margin-top:16px"><a class="btn gold-b" href="#/escribir">${ico("pen")}Escribir un poema</a></div></div>`}
+    ${concHome()}
     ${(() => { const L = P.filter(p => st.sigo.includes(p.autor)).slice(0, 6); return st.sigo.length ? `<h2 class="sec">De los poetas que sigues</h2>${L.length ? `<div class="list">${L.map(card).join("")}</div>` : `<p class="note">Todavía no publican poemas nuevos.</p>`}` : ""; })()}
     ${P.length > 1 ? `<div style="text-align:center;margin-top:16px"><button class="btn" id="bAzar">✦ Léeme un poema al azar</button></div>` : ""}
     <div class="orn"><span>Temas</span></div>
@@ -95,6 +135,8 @@ function leer(id, p) {
     <div style="text-align:center;margin-top:10px"><span class="tema">${esc(TEMAS[p.tema] || "Libre")}</span></div>
     <h1>${esc(p.titulo)}</h1>
     <div class="au">de <a href="#/poeta/${esc(p.autor)}">${esc(p.alias)}</a> · ${fecha(p.pubAt)}</div>
+    ${(p.premios || []).length ? `<div style="text-align:center;margin-top:8px"><span class="trofeo">🏆 Ganador del concurso · semana del ${semTxt(p.premios[p.premios.length - 1])}</span></div>` : ""}
+    ${st.conc?.participantes?.some(x => x.poema.id === p.id) ? `<div style="text-align:center;margin-top:8px"><a class="trofeo en" href="#/concurso">🏆 Participa en el concurso de esta semana · ${st.conc.miVoto === p.id ? "ya votaste por él" : "vota por él"}</a></div>` : ""}
     <div class="poem" id="poem" style="font-size:${st.size}px">${esc(p.texto)}</div>
     <div class="fin">✦ ✦ ✦</div>
     ${p.cert ? `<a class="cert" href="#/certificado/${esc(p.cert)}"><b>© ${esc(p.alias)}</b> · Todos los derechos reservados<br>Registrado en Versos de Oro el ${fecha(p.pubAt)}<br><span class="code">${esc(p.cert)}</span> · <u>Verificar</u></a>` : ""}
@@ -391,6 +433,7 @@ async function route() {
   else if (path === "/reportar") { tabbar(""); app.innerHTML = reportar(params); afterReportar(params); }
   else if (path === "/explorar") { tabbar("#/explorar"); app.innerHTML = explorar(qs ? params : null); bindExplorar(); }
   else if (path === "/escribir") { tabbar("#/escribir"); escribir(params); }
+  else if (path === "/concurso") { tabbar(""); concurso(); if (!st.conc) loadConc(); }
   else if (path === "/oros") { tabbar("#/oros"); app.innerHTML = oros(); }
   else if (path === "/cuaderno") { tabbar("#/cuaderno"); cuaderno(); }
   else { tabbar("#/"); app.innerHTML = home(); const az = $("#bAzar"); if (az) az.onclick = () => { const P = st.poemas.filter(p => p.id !== st.ultimo); location.hash = "#/poema/" + P[Math.floor(Math.random() * P.length)].id; }; }
